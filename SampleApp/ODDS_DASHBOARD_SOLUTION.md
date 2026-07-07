@@ -2,22 +2,54 @@
 
 ## Problem Statement
 
-Build a real-time sports betting odds dashboard for ADMIRAL's platform. Odds change every few seconds from multiple providers. The system has two parts: a .NET Core backend that aggregates odds and pushes updates, and a frontend that displays them live.
+Live odds dashboard - full stack
 
-Backend requirements:
+Build a real-time sports betting odds dashboard for ADMIRAL's platform. Odds change every few seconds from multiple providers. The system has two parts: a .NET Core backend that aggregates odds and pushes updates, and an Angular frontend that displays them live.
+
+Backend requirements .NET:
 
 1. Accept concurrent `OddsUpdate` events with `MatchId`, `Provider`, `MarketType`, `Odds`, and `Timestamp`. Store only the best, highest odds per `MatchId + MarketType` combination in a thread-safe store.
 2. Expose `GET /api/odds/{matchId}` to return current best odds as JSON.
-3. Push real-time updates to connected clients via SignalR whenever best odds for a match change.
+3. Push real-time updates to connected Angular clients via SignalR whenever best odds for a match change.
 4. Rate-limit processing to `N` updates per second using a token-bucket approach. Excess updates must be queued, not dropped.
 
-Frontend requirements:
+Frontend requirements Angular:
 
 1. On load, fetch current odds through the REST endpoint and display them in a table: `MatchId | MarketType | Best Odds | Provider`.
 2. Subscribe to SignalR updates and update the table in real time without a full page reload.
 3. Highlight changed rows briefly in green.
-4. Use a stream abstraction to manage updates and debounce fast updates so the UI does not flicker.
-5. Handle SignalR disconnection gracefully by showing a reconnecting banner and retrying automatically using exponential backoff.
+4. Use an RxJS `Subject` to manage the update stream.
+5. Apply `debounceTime` so the UI does not flicker if the same market updates faster than 500 ms.
+6. Handle SignalR disconnection gracefully: show a "reconnecting..." banner and retry automatically using exponential backoff.
+
+Key constraint: the interviewer will ask why SignalR was chosen over polling, and why `debounceTime` was chosen over `throttleTime`.
+
+Starting interfaces:
+
+```csharp
+// .NET - shared model
+public record OddsUpdate(
+    string MatchId,
+    string Provider,
+    string MarketType,
+    decimal Odds,
+    DateTime Timestamp);
+```
+
+```typescript
+// Angular - TypeScript model
+export interface OddsUpdate {
+  matchId: string;
+  provider: string;
+  marketType: string;
+  odds: number;
+  timestamp: string;
+}
+
+export interface BestOddsRow extends OddsUpdate {
+  isHighlighted?: boolean;
+}
+```
 
 Note: the original prompt names Angular, but this repository contains a Blazor frontend. The implemented frontend follows the same live-dashboard behavior with Blazor, SignalR client, and Reactive Extensions.
 
