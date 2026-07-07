@@ -1,61 +1,145 @@
-# GitHub Codespaces ♥️ C#
+# Live Odds Dashboard
 
-Want to try out C# for web development? 
+Real-time sports betting odds dashboard for ADMIRAL's platform.
 
-This repo builds a Weather API, OpenAPI integration to test with [Scalar](https://learn.microsoft.com/aspnet/core/fundamentals/openapi/using-openapi-documents?view=aspnetcore-10.0#use-scalar-for-interactive-api-documentation), and displays the data in a web application using Blazor (.NET/C#).
+The application accepts odds updates from multiple providers, keeps only the best odds per match and market, exposes the current state through REST, and pushes live changes to the frontend with SignalR.
 
-We've given you both a frontend and backend to play around with and where you go from here is up to you!
+## Problem Statement
 
-Everything you do here is contained within this one codespace. There is no repository on GitHub yet. If and when you’re ready you can click "Publish Branch" and we’ll create your repository and push up your project. If you were just exploring then and have no further need for this code then you can simply delete your codespace and it's gone forever.
+Build a real-time sports betting odds dashboard. Odds change every few seconds from multiple providers.
 
-### Run Options
+Backend requirements:
 
-[![Open in GitHub Codespaces](https://img.shields.io/static/v1?style=for-the-badge&label=GitHub+Codespaces&message=Open&color=lightgrey&logo=github)](https://codespaces.new/github/dotnet-codespaces)
-[![Open in Dev Container](https://img.shields.io/static/v1?style=for-the-badge&label=Dev+Container&message=Open&color=blue&logo=visualstudiocode)](https://vscode.dev/redirect?url=vscode://ms-vscode-remote.remote-containers/cloneInVolume?url=https://github.com/github/dotnet-codespaces)
+1. Accept concurrent `OddsUpdate` events with `MatchId`, `Provider`, `MarketType`, `Odds`, and `Timestamp`.
+2. Store only the best, highest odds per `MatchId + MarketType` combination in a thread-safe store.
+3. Expose `GET /api/odds/{matchId}` as JSON.
+4. Push live updates to connected clients through SignalR whenever best odds change.
+5. Rate-limit processing to `N` updates per second with a token-bucket approach. Excess updates are queued, not dropped.
 
-You can also run this repository locally by following these instructions: 
-1. Clone the repo to your local machine `git clone https://github.com/github/dotnet-codespaces`
-1. Open repo in VS Code
+Frontend requirements:
 
-## Getting started
+1. Fetch current odds on load and display `MatchId | MarketType | Best Odds | Provider`.
+2. Subscribe to SignalR updates and update the table without a page reload.
+3. Highlight changed rows briefly in green.
+4. Debounce fast updates for the same market to avoid UI flicker.
+5. Show a reconnecting banner and retry automatically with exponential backoff.
 
-1. **📤 One-click setup**: [Open a new Codespace](https://codespaces.new/github/dotnet-codespaces), giving you a fully configured cloud developer environment.
-2. **▶️ Run all, one-click again**: Use VS Code's built-in *Run* command and open the forwarded ports *8080* and *8081* in your browser. 
+Note: the prompt mentions Angular, but this repository contains a Blazor frontend. The implemented UI follows the same real-time behavior using Blazor, SignalR client, and Reactive Extensions.
 
-![Debug menu in VS Code showing Run All](images/RunAll.png)
+## Project Structure
 
-3. The Blazor web app and Scalar can be open by heading to **/scalar** in your browser. On Scalar, head to the backend API and click "Test Request" to call and test the API. 
+```text
+SampleApp/
+  BackEnd/
+    Hubs/OddsHub.cs
+    Services/OddsAggregationService.cs
+    Services/OddsModels.cs
+    Program.cs
+  FrontEnd/
+    Data/OddsClient.cs
+    Data/OddsModels.cs
+    Pages/OddsDashboard.razor
+  Backend.Tests/
+    OddsAggregationServiceTests.cs
+  ODDS_DASHBOARD_SOLUTION.md
+```
 
-![A website showing weather](images/BlazorApp.png)
+## Backend
 
-!["UI showing testing an API"](images/scalar.png)
+The backend is a .NET application that provides:
 
+- `GET /api/odds`
+- `GET /api/odds/{matchId}`
+- `POST /api/odds/test`
+- SignalR hub at `/hubs/odds`
 
-4. **🔄 Iterate quickly:** Codespaces updates the server on each save, and VS Code's debugger lets you dig into the code execution.
+`OddsAggregationService` uses:
 
-5. To stop running, return to VS Code, and click Stop twice in the debug toolbar. 
+- `Channel<OddsUpdate>` to queue incoming updates.
+- Token-bucket rate limiting to process only `N` updates per second.
+- `ConcurrentDictionary` with atomic update logic to keep only the highest odds.
+- SignalR broadcasting when a new best odds value is stored.
 
-![VS Code stop debuggin on both backend and frontend](images/StopRun.png)
+## Frontend
 
+The frontend dashboard is available at:
 
-## Contributing
+```text
+/odds
+```
 
-This project welcomes contributions and suggestions.  Most contributions require you to agree to a
-Contributor License Agreement (CLA) declaring that you have the right to, and actually do, grant us
-the rights to use your contribution. For details, visit https://cla.opensource.microsoft.com.
+It:
 
-When you submit a pull request, a CLA bot will automatically determine whether you need to provide
-a CLA and decorate the PR appropriately (e.g., status check, comment). Simply follow the instructions
-provided by the bot. You will only need to do this once across all repos using our CLA.
+- Loads current odds from the REST API.
+- Connects to the SignalR hub.
+- Updates rows in real time.
+- Debounces updates per `MatchId + MarketType`.
+- Highlights changed rows in green.
+- Shows a reconnecting banner during SignalR disconnects.
 
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
-For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or
-contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
+## Run Locally
 
-## Trademarks
+Start the backend:
 
-This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft 
-trademarks or logos is subject to and must follow 
-[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general).
-Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
-Any use of third-party trademarks or logos are subject to those third-party's policies.
+```bash
+dotnet run --project SampleApp/BackEnd/BackEnd.csproj --urls http://127.0.0.1:8080
+```
+
+Start the frontend:
+
+```bash
+BACKEND_URL=http://127.0.0.1:8080 WEATHER_URL=http://127.0.0.1:8080 \
+dotnet run --project SampleApp/FrontEnd/FrontEnd.csproj --urls http://127.0.0.1:8081
+```
+
+Open:
+
+```text
+http://127.0.0.1:8081/odds
+```
+
+If port `8081` is busy, use another port such as `8082`.
+
+## Manual Test
+
+Post an initial odds update:
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/odds/test \
+  -H "Content-Type: application/json" \
+  -d '{"matchId":"match-1","provider":"ProviderA","marketType":"Moneyline","odds":1.90,"timestamp":"2026-07-07T00:00:00Z"}'
+```
+
+Post a better odds update:
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/odds/test \
+  -H "Content-Type: application/json" \
+  -d '{"matchId":"match-1","provider":"ProviderC","marketType":"Moneyline","odds":2.10,"timestamp":"2026-07-07T00:00:02Z"}'
+```
+
+Check the current best odds:
+
+```bash
+curl http://127.0.0.1:8080/api/odds/match-1
+```
+
+Expected result: the `Moneyline` row should use `ProviderC` with odds `2.10`. Lower odds for the same match and market should be ignored.
+
+## Automated Tests
+
+```bash
+dotnet test SampleApp/SampleApp.sln
+```
+
+## Why SignalR Instead Of Polling
+
+SignalR is better for this use case because odds updates are event-driven. The backend knows when best odds change and can push that update immediately. Polling would make every client repeatedly request data even when nothing changed, increasing latency, traffic, and server load.
+
+## Why Debounce Instead Of Throttle
+
+Debounce waits for a quiet period and then emits the latest update. That is useful when odds for the same market arrive in bursts, because the UI should show the settled latest value instead of flickering through intermediate values.
+
+Throttle emits at most once per interval, which can skip or delay the final value in a fast burst.
+
+In this dashboard, debounce is the better fit because the latest best odds is what matters.
