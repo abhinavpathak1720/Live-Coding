@@ -7,8 +7,16 @@ builder.Services.AddServerSideBlazor();
 
 builder.Services.AddHttpClient<WeatherForecastClient>(c =>
 {
-    var url = builder.Configuration["WEATHER_URL"] 
-        ?? throw new InvalidOperationException("WEATHER_URL is not set");
+    var url = builder.Configuration["WEATHER_URL"]
+        ?? "http://localhost:5000";
+
+    c.BaseAddress = new(url);
+});
+
+builder.Services.AddHttpClient<OddsClient>(c =>
+{
+    var url = builder.Configuration["BACKEND_URL"]
+        ?? "http://localhost:5000";
 
     c.BaseAddress = new(url);
 });

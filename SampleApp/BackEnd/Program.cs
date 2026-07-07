@@ -1,50 +1,66 @@
-using Microsoft.AspNetCore.OpenApi;
-using Scalar.AspNetCore;
+using BackEnd.Hubs;
+using BackEnd.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi(options =>
+builder.Services.AddSignalR();
+builder.Services.AddCors(options =>
 {
-    // current workaround for port forwarding in codespaces
-    // https://github.com/dotnet/aspnetcore/issues/57332
-    options.AddDocumentTransformer((document, context, ct) =>
+    options.AddPolicy("Frontend", policy =>
     {
-        document.Servers = [];
-        return Task.CompletedTask;
+        policy
+            .WithOrigins(
+                "http://localhost:8081",
+                "http://127.0.0.1:8081",
+                "http://localhost:8082",
+                "http://127.0.0.1:8082",
+                "http://localhost:4200",
+                "http://127.0.0.1:4200")
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials();
     });
 });
+builder.Services.Configure<OddsAggregationOptions>(builder.Configuration.GetSection("OddsAggregation"));
+builder.Services.AddSingleton<OddsAggregationService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<OddsAggregationService>());
+builder.Services.AddSingleton<IOddsBroadcaster>(sp => sp.GetRequiredService<OddsAggregationService>());
 
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-    app.MapScalarApiReference();
-}
-
 app.UseHttpsRedirection();
+app.UseCors("Frontend");
 
-var summaries = new[]
+app.MapGet("/api/odds", (OddsAggregationService service) => Results.Ok(service.GetAllBestOdds().Select(s => new
 {
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
+    s.MatchId,
+    s.Provider,
+    s.MarketType,
+    s.Odds,
+    s.Timestamp
+})));
 
-app.MapGet("/weatherforecast", () =>
+app.MapGet("/api/odds/{matchId}", (string matchId, OddsAggregationService service) =>
 {
-    var forecast = Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
+    var rows = service.GetBestOddsForMatch(matchId);
+    return Results.Ok(rows.Select(s => new
+    {
+        s.MatchId,
+        s.Provider,
+        s.MarketType,
+        s.Odds,
+        s.Timestamp
+    }));
+});
+
+app.MapPost("/api/odds/test", (OddsUpdate update, OddsAggregationService service) =>
+{
+    service.ReceiveUpdate(update);
+    return Results.Accepted();
+});
+
+app.MapHub<OddsHub>("/hubs/odds");
 
 app.Run();
 

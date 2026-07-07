@@ -1,0 +1,195 @@
+@page "/odds"
+@using FrontEnd.Data
+@using Microsoft.AspNetCore.SignalR.Client
+@using System.Reactive.Disposables
+@using System.Reactive.Linq
+@using System.Reactive.Subjects
+@inject OddsClient OddsClient
+@implements IAsyncDisposable
+
+<PageTitle>Live odds dashboard</PageTitle>
+
+<h1>Live odds dashboard</h1>
+
+@if (isReconnecting)
+{
+    <div class="alert alert-warning" role="alert">Reconnecting…</div>
+}
+
+@if (rows is null)
+{
+    <p><em>Loading odds…</em></p>
+}
+else
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>MatchId</th>
+                <th>MarketType</th>
+                <th>Best Odds</th>
+                <th>Provider</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr class="@(row.IsHighlighted ? "table-success" : string.Empty)">
+                    <td>@row.MatchId</td>
+                    <td>@row.MarketType</td>
+                    <td>@row.Odds</td>
+                    <td>@row.Provider</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<BestOddsRow>? rows;
+    private HubConnection? hubConnection;
+    private bool isReconnecting;
+    private readonly Subject<BestOddsRow> updates = new();
+    private readonly CompositeDisposable subscriptions = new();
+    private readonly CancellationTokenSource reconnectCancellation = new();
+    private readonly TimeSpan highlightDuration = TimeSpan.FromSeconds(1.2);
+
+    protected override async Task OnInitializedAsync()
+    {
+        rows = (await OddsClient.GetOddsAsync("match-1")).ToList();
+        await ConnectAsync();
+
+        subscriptions.Add(updates
+            .GroupBy(update => $"{update.MatchId}:{update.MarketType}")
+            .SelectMany(group => group.Throttle(TimeSpan.FromMilliseconds(500)))
+            .Subscribe(update => _ = InvokeAsync(() => ApplyUpdateAsync(update))));
+    }
+
+    private async Task ApplyUpdateAsync(BestOddsRow update)
+    {
+        var existing = rows?.FirstOrDefault(r => r.MatchId == update.MatchId && r.MarketType == update.MarketType);
+        if (existing is not null)
+        {
+            existing.Provider = update.Provider;
+            existing.Odds = update.Odds;
+            existing.Timestamp = update.Timestamp;
+            existing.IsHighlighted = true;
+            StateHasChanged();
+            await ClearHighlightAsync(existing);
+        }
+        else
+        {
+            rows ??= [];
+            var row = new BestOddsRow
+            {
+                MatchId = update.MatchId,
+                Provider = update.Provider,
+                MarketType = update.MarketType,
+                Odds = update.Odds,
+                Timestamp = update.Timestamp,
+                IsHighlighted = true
+            };
+
+            rows.Add(row);
+            StateHasChanged();
+            await ClearHighlightAsync(row);
+        }
+    }
+
+    private async Task ClearHighlightAsync(BestOddsRow row)
+    {
+        try
+        {
+            await Task.Delay(highlightDuration, reconnectCancellation.Token);
+            row.IsHighlighted = false;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task ConnectAsync()
+    {
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl(OddsClient.GetHubUri())
+            .WithAutomaticReconnect(new[]
+            {
+                TimeSpan.Zero,
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(10)
+            })
+            .Build();
+
+        hubConnection.Reconnecting += _ =>
+        {
+            isReconnecting = true;
+            InvokeAsync(StateHasChanged);
+            return Task.CompletedTask;
+        };
+
+        hubConnection.Reconnected += _ =>
+        {
+            isReconnecting = false;
+            InvokeAsync(StateHasChanged);
+            return Task.CompletedTask;
+        };
+
+        hubConnection.Closed += async _ =>
+        {
+            isReconnecting = true;
+            await InvokeAsync(StateHasChanged);
+            await StartWithRetryAsync(reconnectCancellation.Token);
+        };
+
+        hubConnection.On<OddsSnapshot>("ReceiveOddsUpdate", update =>
+        {
+            updates.OnNext(new BestOddsRow
+            {
+                MatchId = update.MatchId,
+                Provider = update.Provider,
+                MarketType = update.MarketType,
+                Odds = update.Odds,
+                Timestamp = update.Timestamp
+            });
+        });
+
+        await StartWithRetryAsync(reconnectCancellation.Token);
+    }
+
+    private async Task StartWithRetryAsync(CancellationToken cancellationToken)
+    {
+        var delay = TimeSpan.FromSeconds(1);
+
+        while (!cancellationToken.IsCancellationRequested && hubConnection?.State != HubConnectionState.Connected)
+        {
+            try
+            {
+                await hubConnection!.StartAsync(cancellationToken);
+                isReconnecting = false;
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+            catch when (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(delay, cancellationToken);
+                delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await reconnectCancellation.CancelAsync();
+
+        if (hubConnection is not null)
+        {
+            await hubConnection.DisposeAsync();
+        }
+
+        subscriptions.Dispose();
+        updates.Dispose();
+        reconnectCancellation.Dispose();
+    }
+}
