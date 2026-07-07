@@ -56,8 +56,6 @@ export interface BestOddsRow extends OddsUpdate {
 }
 ```
 
-Note: the prompt mentions Angular, but this repository contains a Blazor frontend. The implemented UI follows the same real-time behavior using Blazor, SignalR client, and Reactive Extensions.
-
 ## Project Structure
 
 ```text
@@ -67,13 +65,26 @@ SampleApp/
     Services/OddsAggregationService.cs
     Services/OddsModels.cs
     Program.cs
-  FrontEnd/
+  FrontEnd/                          # Blazor frontend (reference)
     Data/OddsClient.cs
     Data/OddsModels.cs
     Pages/OddsDashboard.razor
+  frontend-ng/                       # Angular 18 frontend (recommended)
+    src/
+      app/
+        services/odds-signalr.service.ts
+        components/odds-dashboard/
+        models/odds.model.ts
+      environments/
+      main.ts
+      index.html
+    package.json
+    angular.json
+    README.md
   Backend.Tests/
     OddsAggregationServiceTests.cs
   ODDS_DASHBOARD_SOLUTION.md
+  ANGULAR_CONVERSION_GUIDE.md
 ```
 
 ## Backend
@@ -94,50 +105,81 @@ The backend is a .NET application that provides:
 
 ## Frontend
 
-The frontend dashboard is available at:
+Two frontend implementations are available:
 
-```text
-/odds
-```
+### Angular 18 Frontend (Recommended) ⭐
 
-It:
+The modern Angular frontend with best practices:
 
-- Loads current odds from the REST API.
-- Connects to the SignalR hub.
-- Updates rows in real time.
-- Debounces updates per `MatchId + MarketType`.
-- Highlights changed rows in green.
-- Shows a reconnecting banner during SignalR disconnects.
+- Real-time odds updates via SignalR with `@microsoft/signalr`
+- RxJS `Subject` for update stream with `debounceTime(500ms)`
+- Row highlighting with CSS animations
+- Automatic reconnection with exponential backoff
+- Responsive Bootstrap 5 design
+- Full TypeScript typing and standalone components
+
+See `SampleApp/frontend-ng/README.md` for setup and details.
+
+### Blazor Frontend (Reference)
+
+Original Blazor implementation available at `/odds` route.
+
+See `SampleApp/FrontEnd/` for source code.
+
+---
+
+Both frontends:
+- Load current odds from the REST API
+- Connect to the SignalR hub
+- Update rows in real time
+- Debounce updates per `MatchId + MarketType`
+- Highlight changed rows in green
+- Show a reconnecting banner during SignalR disconnects
 
 ## Run Locally
 
-Start the backend:
+### Backend
+
+Start the backend (required for both frontends):
 
 ```bash
-dotnet run --project SampleApp/BackEnd/BackEnd.csproj --urls http://127.0.0.1:8080
+cd SampleApp/BackEnd
+dotnet watch run
 ```
 
-Start the frontend:
+Backend runs on: `http://localhost:8080`
+
+### Frontend - Angular 18 (Recommended)
+
+In a new terminal:
 
 ```bash
-BACKEND_URL=http://127.0.0.1:8080 WEATHER_URL=http://127.0.0.1:8080 \
-dotnet run --project SampleApp/FrontEnd/FrontEnd.csproj --urls http://127.0.0.1:8081
+cd SampleApp/frontend-ng
+npm install
+npm start
 ```
 
-Open:
+Frontend runs on: `http://localhost:4200`
 
-```text
-http://127.0.0.1:8081/odds
+### Frontend - Blazor (Reference)
+
+In a new terminal:
+
+```bash
+cd SampleApp/FrontEnd
+dotnet watch run
 ```
 
-If port `8081` is busy, use another port such as `8082`.
+Frontend runs on: `http://localhost:8081` (or configure with `--urls http://localhost:8082` if port in use)
 
 ## Manual Test
+
+Works with both Angular and Blazor frontends.
 
 Post an initial odds update:
 
 ```bash
-curl -X POST http://127.0.0.1:8080/api/odds/test \
+curl -X POST http://localhost:8080/api/odds/test \
   -H "Content-Type: application/json" \
   -d '{"matchId":"match-1","provider":"ProviderA","marketType":"Moneyline","odds":1.90,"timestamp":"2026-07-07T00:00:00Z"}'
 ```
@@ -145,7 +187,7 @@ curl -X POST http://127.0.0.1:8080/api/odds/test \
 Post a better odds update:
 
 ```bash
-curl -X POST http://127.0.0.1:8080/api/odds/test \
+curl -X POST http://localhost:8080/api/odds/test \
   -H "Content-Type: application/json" \
   -d '{"matchId":"match-1","provider":"ProviderC","marketType":"Moneyline","odds":2.10,"timestamp":"2026-07-07T00:00:02Z"}'
 ```
@@ -153,10 +195,12 @@ curl -X POST http://127.0.0.1:8080/api/odds/test \
 Check the current best odds:
 
 ```bash
-curl http://127.0.0.1:8080/api/odds/match-1
+curl http://localhost:8080/api/odds/match-1
 ```
 
 Expected result: the `Moneyline` row should use `ProviderC` with odds `2.10`. Lower odds for the same match and market should be ignored.
+
+Watch the frontend update in real-time with highlighted rows.
 
 ## Automated Tests
 
@@ -175,3 +219,22 @@ Debounce waits for a quiet period and then emits the latest update. That is usef
 Throttle emits at most once per interval, which can skip or delay the final value in a fast burst.
 
 In this dashboard, debounce is the better fit because the latest best odds is what matters.
+
+## Documentation
+
+### Angular Frontend
+
+- **Quick Start**: See `SampleApp/frontend-ng/README.md`
+- **Technical Deep-Dive**: See `SampleApp/frontend-ng/ANGULAR_IMPLEMENTATION.md`
+- **Conversion Guide**: See `SampleApp/ANGULAR_CONVERSION_GUIDE.md`
+
+### Backend & Architecture
+
+- **Implementation Details**: See `SampleApp/ODDS_DASHBOARD_SOLUTION.md`
+
+## Key Technologies
+
+- **Backend**: .NET 10, SignalR, Channel<T>, ConcurrentDictionary
+- **Frontend (Angular)**: Angular 18, RxJS, @microsoft/signalr, Bootstrap 5
+- **Frontend (Blazor)**: Blazor, SignalR Client, Reactive Extensions
+- **Testing**: xUnit
